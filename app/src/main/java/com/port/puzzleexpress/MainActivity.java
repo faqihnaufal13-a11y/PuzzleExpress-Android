@@ -12,14 +12,12 @@ import android.provider.DocumentsContract;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
+import java.util.*;
 import java.util.zip.*;
 
 public class MainActivity extends Activity {
-    private static final int REQ_ZIP = 101;
-    private static final int REQ_DIR = 102;
-    private static final int REQ_IMP_SAVE = 103;
-    private static final int REQ_EXP_SAVE = 104;
-
+    private static final int REQ_FILE = 101;
+    private static final int REQ_DIR  = 102;
     private TextView statusText;
     private Button startBtn;
     private File resDir;
@@ -39,15 +37,15 @@ public class MainActivity extends Activity {
         }
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         buildLauncherUI();
-        refreshStatus();
+        refreshStatus(null);
     }
 
     private boolean hasResources() {
         File[] f = resDir.listFiles();
-        return f != null && f.length >= 50;
+        return f != null && f.length >= 20;
     }
 
-    private void refreshStatus() {
+    private void refreshStatus(String customMsg) {
         if (hasResources()) {
             int count = resDir.listFiles().length;
             statusText.setText("Game resources loaded (" + count + " assets).\nReady to play.");
@@ -56,7 +54,7 @@ public class MainActivity extends Activity {
             startBtn.setBackgroundColor(Color.rgb(225, 225, 225));
             startBtn.setTextColor(Color.rgb(20, 60, 20));
         } else {
-            statusText.setText("Game resources not found.\nPlease import game to continue.");
+            statusText.setText(customMsg != null ? customMsg : "Game resources not found.\nPlease import game to continue.");
             statusText.setTextColor(Color.rgb(245, 225, 130));
             startBtn.setEnabled(false);
             startBtn.setBackgroundColor(Color.rgb(130, 155, 130));
@@ -95,9 +93,9 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         statusText = new TextView(this);
-        statusText.setTextSize(16f);
+        statusText.setTextSize(15f);
         statusText.setGravity(Gravity.CENTER);
-        statusText.setPadding(0, 20, 0, 36);
+        statusText.setPadding(0, 20, 0, 32);
         root.addView(statusText);
 
         TextView h1 = new TextView(this);
@@ -108,18 +106,18 @@ public class MainActivity extends Activity {
         root.addView(h1);
 
         TextView d1 = new TextView(this);
-        d1.setText("Select a ZIP file or folder (Exagear/Program Files/PuzzleExpress) containing PuzzleExpress.dat.");
+        d1.setText("Pilih file game (.dat / .exe / .zip) atau pilih folder Exagear/Program Files/PuzzleExpress (ketuk titik tiga > Tampilkan penyimpanan internal jika memori HP tidak muncul).");
         d1.setTextSize(14f);
         d1.setTextColor(Color.rgb(220, 240, 220));
         d1.setPadding(0, 8, 0, 20);
         root.addView(d1);
 
-        Button btnZip = makeBtn(root, "SELECT ZIP FILE", 12);
-        btnZip.setOnClickListener(v -> {
+        Button btnFile = makeBtn(root, "SELECT GAME FILE (.DAT / .EXE / .ZIP)", 12);
+        btnFile.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("*/*");
-            startActivityForResult(i, REQ_ZIP);
+            startActivityForResult(i, REQ_FILE);
         });
 
         Button btnDir = makeBtn(root, "SELECT RESOURCE FOLDER", 24);
@@ -127,20 +125,6 @@ public class MainActivity extends Activity {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             startActivityForResult(i, REQ_DIR);
         });
-
-        TextView h2 = new TextView(this);
-        h2.setText("Import/Export Save Data (Optional)");
-        h2.setTextSize(18f);
-        h2.setTypeface(Typeface.DEFAULT_BOLD);
-        h2.setTextColor(Color.WHITE);
-        h2.setPadding(0, 48, 0, 12);
-        root.addView(h2);
-
-        Button btnExp = makeBtn(root, "EXPORT SAVE DATA", 12);
-        btnExp.setOnClickListener(v -> Toast.makeText(this, "High score saved locally.", Toast.LENGTH_SHORT).show());
-
-        Button btnImp = makeBtn(root, "IMPORT SAVE FOLDER", 20);
-        btnImp.setOnClickListener(v -> Toast.makeText(this, "Save data synced.", Toast.LENGTH_SHORT).show());
 
         startBtn = makeBtn(root, "START GAME", 56);
         startBtn.setOnClickListener(v -> {
@@ -157,53 +141,81 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (res != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        statusText.setText("Extracting PuzzleExpress.dat...");
+        statusText.setText("Mengekstrak aset game...");
         new Thread(() -> {
+            List<String> seen = new ArrayList<>();
+            int nextIdx = 1;
             try {
-                if (req == REQ_ZIP) {
-                    try (InputStream is = getContentResolver().openInputStream(uri);
-                         ZipInputStream zis = new ZipInputStream(is)) {
-                        ZipEntry ze;
-                        while ((ze = zis.getNextEntry()) != null) {
-                            if (ze.getName().toLowerCase().endsWith("puzzleexpress.dat")) {
-                                unpackDat(zis);
-                                break;
+                if (req == REQ_FILE) {
+                    String path = uri.toString().toLowerCase();
+                    if (path.endsWith(".zip")) {
+                        try (InputStream is = getContentResolver().openInputStream(uri);
+                             ZipInputStream zis = new ZipInputStream(is)) {
+                            ZipEntry ze;
+                            while ((ze = zis.getNextEntry()) != null) {
+                                if (!ze.isDirectory()) {
+                                    seen.add(ze.getName());
+                                    nextIdx = unpackStream(zis, nextIdx);
+                                }
                             }
+                        }
+                    } else {
+                        try (InputStream is = getContentResolver().openInputStream(uri)) {
+                            nextIdx = unpackStream(is, nextIdx);
                         }
                     }
                 } else if (req == REQ_DIR) {
-                    String treeId = DocumentsContract.getTreeDocumentId(uri);
-                    Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, treeId);
-                    try (Cursor c = getContentResolver().query(children, new String[]{
-                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                            DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
-                        while (c != null && c.moveToNext()) {
-                            String name = c.getString(1);
-                            if (name != null && name.equalsIgnoreCase("PuzzleExpress.dat")) {
-                                Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(uri, c.getString(0));
-                                try (InputStream is = getContentResolver().openInputStream(fileUri)) {
-                                    unpackDat(is);
-                                }
-                                break;
-                            }
-                        }
-                    }
+                    String rootId = DocumentsContract.getTreeDocumentId(uri);
+                    nextIdx = scanTree(uri, rootId, 0, seen, nextIdx);
                 }
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                String err = "Gagal membaca: " + e.getMessage();
+                runOnUiThread(() -> refreshStatus(err));
+                return;
             }
-            runOnUiThread(this::refreshStatus);
+            String detail = seen.isEmpty()
+                ? "Folder kosong atau izin ditolak. Coba tombol SELECT GAME FILE."
+                : "Aset PNG tidak ditemukan di: " + seen.subList(0, Math.min(5, seen.size()));
+            runOnUiThread(() -> refreshStatus(detail));
         }).start();
     }
 
-    private void unpackDat(InputStream in) throws IOException {
+    private int scanTree(Uri treeUri, String docId, int depth, List<String> seen, int idx) throws IOException {
+        if (depth > 3) return idx;
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
+        try (Cursor c = getContentResolver().query(children, new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String childId = c.getString(0);
+                String name = c.getString(1);
+                String mime = c.getString(2);
+                if (name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    idx = scanTree(treeUri, childId, depth + 1, seen, idx);
+                } else {
+                    seen.add(name);
+                    String low = name.toLowerCase();
+                    if (low.endsWith(".dat") || low.endsWith(".exe") || low.endsWith(".pak") || low.endsWith(".bin")) {
+                        Uri fileUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, childId);
+                        try (InputStream is = getContentResolver().openInputStream(fileUri)) {
+                            idx = unpackStream(is, idx);
+                        }
+                    }
+                }
+            }
+        }
+        return idx;
+    }
+
+    private int unpackStream(InputStream in, int idx) throws IOException {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[16384];
         int n;
         while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
         byte[] dat = bos.toByteArray();
         byte[] sig = new byte[]{(byte)0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
-        int idx = 1;
         for (int i = 0; i <= dat.length - 8; i++) {
             boolean match = true;
             for (int k = 0; k < 8; k++) if (dat[i + k] != sig[k]) { match = false; break; }
@@ -222,5 +234,6 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        return idx;
     }
 }

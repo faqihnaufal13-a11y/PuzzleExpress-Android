@@ -3,131 +3,120 @@ package com.port.puzzleexpress;
 import android.content.Context;
 import android.graphics.*;
 import android.view.*;
-import java.io.InputStream;
+import java.io.File;
 import java.util.*;
 
 public class GameView extends View {
     private static final float VIRTUAL_W = 800f, VIRTUAL_H = 600f;
-    private static final int COLS = 15, ROWS = 12, CELL = 25;
-    private static final int BOARD_LEFT = 365, BOARD_TOP = 215;
+    // Papan asli Puzzle Express: 450x450 px = 18x18 peti ukuran 25x25 px
+    private static final int COLS = 18, ROWS = 18, CELL = 25;
+    private static final int BOARD_LEFT = 315, BOARD_TOP = 115;
 
-    private static final String SCENE_ASSET = "extracted/PuzzleExpress_652.png";
-    private static final String HUD_ASSET   = "";
-    private static final String B_TOP_ASSET = "extracted/PuzzleExpress_309.png";
-    private static final String B_BOT_ASSET = "extracted/PuzzleExpress_310.png";
-    private static final String B_L_ASSET   = "extracted/PuzzleExpress_311.png";
-    private static final String B_R_ASSET   = "extracted/PuzzleExpress_312.png";
-    private static final String BOARD_ASSET = "extracted/PuzzleExpress_081.png";
-    private static final String LOCO_ASSET  = "extracted/PuzzleExpress_175.png";
-    private static final String CAR_ASSET   = "extracted/PuzzleExpress_178.png";
-    private static final String RAIL_ASSET  = "extracted/PuzzleExpress_262.png";
-    private static final String[] TILE_ASSETS = { "extracted/PuzzleExpress_541.png", "extracted/PuzzleExpress_542.png", "extracted/PuzzleExpress_544.png", "extracted/PuzzleExpress_545.png", "extracted/PuzzleExpress_548.png", "extracted/PuzzleExpress_549.png" };
+    private static final String[] STAGE_BGS = {
+        "PuzzleExpress_078.png", "PuzzleExpress_079.png",
+        "PuzzleExpress_627.png", "PuzzleExpress_648.png", "PuzzleExpress_690.png"
+    };
+    private static final String[] CRATE_FILES = {
+        "PuzzleExpress_541.png", "PuzzleExpress_547.png", "PuzzleExpress_553.png",
+        "PuzzleExpress_559.png", "PuzzleExpress_565.png", "PuzzleExpress_571.png"
+    };
 
     private final int[][] board = new int[ROWS][COLS];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final Random random = new Random();
     private final Rect dstRect = new Rect();
-    private final int[] crateColors = {
-        Color.rgb(215,55,55), Color.rgb(55,185,70), Color.rgb(55,115,225),
-        Color.rgb(235,195,35), Color.rgb(175,65,210), Color.rgb(235,125,35)
-    };
+    private final File resDir;
 
-    private Bitmap sceneBg, hudOverlay, borderTop, borderBot, borderLeft, borderRight;
-    private Bitmap boardBg, locoSprite, carSprite, railSprite;
-    private final Bitmap[] tileSprites = new Bitmap[TILE_ASSETS.length];
-    private final int[] carTargetColor = new int[3], carRequired = new int[3], carLoaded = new int[3];
-    private int score = 0, level = 1;
-    private float trainOffsetX = -520f;
-    private boolean trainDeparting = false;
-    private String statusMsg = "Ketuk 3+ peti sewarna!";
+    private Bitmap bgFrame, boardGrid, locoSprite, carSprite, railSprite;
+    private final Bitmap[] crates = new Bitmap[6];
+    private final int[] carColor = new int[3], carNeed = new int[3], carGot = new int[3];
+    private int bgIndex = 0, score = 0, level = 1;
+    private float trainX = -520f;
+    private boolean departing = false;
+    private String hint = "Ketuk 3+ peti sewarna!";
 
     public GameView(Context context) {
         super(context);
-        sceneBg = loadBitmap(context, SCENE_ASSET, false);
-        hudOverlay = HUD_ASSET.isEmpty() ? null : loadBitmap(context, HUD_ASSET, true);
-        borderTop = loadBitmap(context, B_TOP_ASSET, true);
-        borderBot = loadBitmap(context, B_BOT_ASSET, true);
-        borderLeft = loadBitmap(context, B_L_ASSET, true);
-        borderRight = loadBitmap(context, B_R_ASSET, true);
-        boardBg = loadBitmap(context, BOARD_ASSET, true);
-        locoSprite = loadBitmap(context, LOCO_ASSET, true);
-        carSprite = loadBitmap(context, CAR_ASSET, true);
-        railSprite = loadBitmap(context, RAIL_ASSET, true);
-        for (int i = 0; i < TILE_ASSETS.length; i++) tileSprites[i] = loadBitmap(context, TILE_ASSETS[i], true);
+        resDir = new File(context.getFilesDir(), "puzzle_res");
+        loadAllAssets();
         fillBoard();
-        spawnTrain();
+        nextTrain();
     }
 
-    private Bitmap loadBitmap(Context context, String assetPath, boolean stripMagenta) {
-        try (InputStream is = context.getAssets().open(assetPath)) {
-            Bitmap raw = BitmapFactory.decodeStream(is);
-            if (raw == null || !stripMagenta) return raw;
-            Bitmap argb = raw.copy(Bitmap.Config.ARGB_8888, true);
-            int w = argb.getWidth(), h = argb.getHeight();
-            int[] px = new int[w * h];
-            argb.getPixels(px, 0, w, 0, 0, w, h);
-            for (int i = 0; i < px.length; i++) if ((px[i] & 0x00FFFFFF) == 0x00FF00FF) px[i] = Color.TRANSPARENT;
-            argb.setPixels(px, 0, w, 0, 0, w, h);
-            return argb;
-        } catch (Exception ignored) { return null; }
+    private Bitmap loadRes(String name, boolean stripMagenta) {
+        File f = new File(resDir, name);
+        if (!f.exists()) return null;
+        Bitmap raw = BitmapFactory.decodeFile(f.getAbsolutePath());
+        if (raw == null || !stripMagenta) return raw;
+        Bitmap argb = raw.copy(Bitmap.Config.ARGB_8888, true);
+        int w = argb.getWidth(), h = argb.getHeight();
+        int[] px = new int[w * h];
+        argb.getPixels(px, 0, w, 0, 0, w, h);
+        for (int i = 0; i < px.length; i++) if ((px[i] & 0x00FFFFFF) == 0x00FF00FF) px[i] = Color.TRANSPARENT;
+        argb.setPixels(px, 0, w, 0, 0, w, h);
+        return argb;
+    }
+
+    private void loadAllAssets() {
+        bgFrame = loadRes(STAGE_BGS[bgIndex], false);
+        boardGrid = loadRes("PuzzleExpress_479.png", true);
+        locoSprite = loadRes("PuzzleExpress_175.png", true);
+        carSprite = loadRes("PuzzleExpress_178.png", true);
+        railSprite = loadRes("PuzzleExpress_262.png", true);
+        for (int i = 0; i < 6; i++) crates[i] = loadRes(CRATE_FILES[i], true);
     }
 
     private void fillBoard() {
         for (int r = 0; r < ROWS; r++)
             for (int c = 0; c < COLS; c++)
-                board[r][c] = random.nextInt(TILE_ASSETS.length);
+                board[r][c] = random.nextInt(6);
     }
 
-    private void spawnTrain() {
-        trainOffsetX = -480f; trainDeparting = false;
+    private void nextTrain() {
+        trainX = -520f; departing = false;
         for (int i = 0; i < 3; i++) {
-            carTargetColor[i] = random.nextInt(TILE_ASSETS.length);
-            carRequired[i] = 3 + Math.min(3, level / 2);
-            carLoaded[i] = 0;
+            carColor[i] = random.nextInt(6);
+            carNeed[i] = 4 + Math.min(4, level / 2);
+            carGot[i] = 0;
         }
     }
 
-    private List<int[]> findConnectedGroup(int sr, int sc) {
-        List<int[]> group = new ArrayList<>();
-        int target = board[sr][sc];
-        if (target < 0) return group;
-        boolean[][] vis = new boolean[ROWS][COLS];
+    private List<int[]> getGroup(int sr, int sc) {
+        List<int[]> g = new ArrayList<>();
+        int t = board[sr][sc];
+        if (t < 0) return g;
+        boolean[][] v = new boolean[ROWS][COLS];
         List<int[]> q = new ArrayList<>();
-        q.add(new int[]{sr, sc});
-        vis[sr][sc] = true;
-        int[] dr = {-1, 1, 0, 0}, dc = {0, 0, -1, 1};
+        q.add(new int[]{sr, sc}); v[sr][sc] = true;
+        int[] dr = {-1,1,0,0}, dc = {0,0,-1,1};
         while (!q.isEmpty()) {
-            int[] cur = q.remove(0);
-            group.add(cur);
+            int[] cur = q.remove(0); g.add(cur);
             for (int d = 0; d < 4; d++) {
                 int nr = cur[0] + dr[d], nc = cur[1] + dc[d];
-                if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && !vis[nr][nc] && board[nr][nc] == target) {
-                    vis[nr][nc] = true;
-                    q.add(new int[]{nr, nc});
+                if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS && !v[nr][nc] && board[nr][nc] == t) {
+                    v[nr][nc] = true; q.add(new int[]{nr, nc});
                 }
             }
         }
-        return group;
+        return g;
     }
 
-    private void applyGravity() {
+    private void dropCrates() {
         for (int c = 0; c < COLS; c++) {
             int wr = ROWS - 1;
             for (int r = ROWS - 1; r >= 0; r--) if (board[r][c] != -1) board[wr--][c] = board[r][c];
-            while (wr >= 0) board[wr--][c] = random.nextInt(TILE_ASSETS.length);
+            while (wr >= 0) board[wr--][c] = random.nextInt(6);
         }
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(Color.BLACK);
-        if (!trainDeparting && trainOffsetX < 75f) {
-            trainOffsetX = Math.min(75f, trainOffsetX + 18f);
-            postInvalidateDelayed(16);
-        } else if (trainDeparting) {
-            trainOffsetX += 22f;
-            if (trainOffsetX > 860f) { level++; spawnTrain(); }
+        canvas.drawColor(Color.rgb(22, 28, 36));
+        if (!departing && trainX < 65f) { trainX = Math.min(65f, trainX + 18f); postInvalidateDelayed(16); }
+        else if (departing) {
+            trainX += 22f;
+            if (trainX > 850f) { level++; nextTrain(); }
             postInvalidateDelayed(16);
         }
 
@@ -138,55 +127,54 @@ public class GameView extends View {
         canvas.translate(ox, oy);
         canvas.scale(scale, scale);
 
-        if (sceneBg != null) { dstRect.set(20, 95, 780, 550); canvas.drawBitmap(sceneBg, null, dstRect, paint); }
+        if (bgFrame != null) { dstRect.set(0, 0, 800, 600); canvas.drawBitmap(bgFrame, null, dstRect, paint); }
         if (railSprite != null) {
-            for (int rx = 20; rx < 780; rx += 230) {
-                dstRect.set(rx, 148, Math.min(780, rx + 230), 172);
+            for (int rx = 0; rx < 800; rx += 230) {
+                dstRect.set(rx, 66, Math.min(800, rx + 230), 90);
                 canvas.drawBitmap(railSprite, null, dstRect, paint);
             }
         }
-        int tx = (int) trainOffsetX;
-        if (locoSprite != null) { dstRect.set(tx + 510, 114, tx + 672, 152); canvas.drawBitmap(locoSprite, null, dstRect, paint); }
+
+        int tx = (int) trainX;
+        if (locoSprite != null) { dstRect.set(tx + 510, 32, tx + 672, 70); canvas.drawBitmap(locoSprite, null, dstRect, paint); }
         for (int i = 0; i < 3; i++) {
             int cx = tx + i * 168;
-            if (carSprite != null) { dstRect.set(cx, 118, cx + 160, 152); canvas.drawBitmap(carSprite, null, dstRect, paint); }
-            int tt = carTargetColor[i];
-            if (tileSprites[tt] != null) { dstRect.set(cx + 12, 122, cx + 37, 147); canvas.drawBitmap(tileSprites[tt], null, dstRect, paint); }
-            paint.setColor(carLoaded[i] >= carRequired[i] ? Color.GREEN : Color.WHITE);
-            paint.setTextSize(18f);
-            paint.setTypeface(Typeface.DEFAULT_BOLD);
-            canvas.drawText(carLoaded[i] + "/" + carRequired[i], cx + 46f, 141f, paint);
+            if (carSprite != null) { dstRect.set(cx, 36, cx + 160, 70); canvas.drawBitmap(carSprite, null, dstRect, paint); }
+            Bitmap targetIcon = crates[carColor[i]];
+            if (targetIcon != null) { dstRect.set(cx + 12, 40, cx + 37, 65); canvas.drawBitmap(targetIcon, null, dstRect, paint); }
+            paint.setColor(carGot[i] >= carNeed[i] ? Color.GREEN : Color.WHITE);
+            paint.setTextSize(17f); paint.setTypeface(Typeface.DEFAULT_BOLD);
+            canvas.drawText(carGot[i] + "/" + carNeed[i], cx + 46f, 59f, paint);
         }
 
-        if (hudOverlay != null) { dstRect.set(0, 0, 800, 600); canvas.drawBitmap(hudOverlay, null, dstRect, paint); }
-        else {
-            if (borderTop != null) { dstRect.set(0, 0, 800, 41); canvas.drawBitmap(borderTop, null, dstRect, paint); }
-            if (borderBot != null) { dstRect.set(0, 565, 800, 600); canvas.drawBitmap(borderBot, null, dstRect, paint); }
-            if (borderLeft != null) { dstRect.set(0, 41, 41, 565); canvas.drawBitmap(borderLeft, null, dstRect, paint); }
-            if (borderRight != null) { dstRect.set(765, 41, 800, 565); canvas.drawBitmap(borderRight, null, dstRect, paint); }
-        }
-
-        if (boardBg != null) { dstRect.set(BOARD_LEFT, BOARD_TOP, BOARD_LEFT + 375, BOARD_TOP + 300); canvas.drawBitmap(boardBg, null, dstRect, paint); }
+        if (boardGrid != null) { dstRect.set(BOARD_LEFT, BOARD_TOP, BOARD_LEFT + 450, BOARD_TOP + 450); canvas.drawBitmap(boardGrid, null, dstRect, paint); }
+        int[] fb = {Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW, Color.MAGENTA, Color.rgb(255,140,0)};
         for (int r = 0; r < ROWS; r++) {
             for (int c = 0; c < COLS; c++) {
                 int l = BOARD_LEFT + c * CELL, t = BOARD_TOP + r * CELL, tp = board[r][c];
-                if (tp >= 0 && tileSprites[tp] != null) { dstRect.set(l, t, l + CELL, t + CELL); canvas.drawBitmap(tileSprites[tp], null, dstRect, paint); }
-                else if (tp >= 0) { paint.setColor(crateColors[tp % 6]); canvas.drawRect(l + 1, t + 1, l + CELL - 1, t + CELL - 1, paint); }
+                if (tp >= 0 && crates[tp] != null) { dstRect.set(l, t, l + CELL, t + CELL); canvas.drawBitmap(crates[tp], null, dstRect, paint); }
+                else if (tp >= 0) { paint.setColor(fb[tp % 6]); canvas.drawRect(l + 1, t + 1, l + CELL - 1, t + CELL - 1, paint); }
             }
         }
 
-        paint.setColor(Color.argb(200, 18, 24, 34));
-        canvas.drawRoundRect(52f, 215f, 330f, 415f, 12f, 12f, paint);
+        paint.setColor(Color.argb(215, 20, 26, 36));
+        canvas.drawRoundRect(24f, 125f, 290f, 390f, 12f, 12f, paint);
         paint.setColor(Color.rgb(255, 215, 80)); paint.setTextSize(24f);
-        canvas.drawText("KERETA #" + level, 72f, 252f, paint);
+        canvas.drawText("KERETA #" + level, 42f, 165f, paint);
         paint.setColor(Color.WHITE); paint.setTextSize(22f);
-        canvas.drawText("SKOR: " + score, 72f, 288f, paint);
+        canvas.drawText("SKOR: " + score, 42f, 202f, paint);
         paint.setColor(Color.LTGRAY); paint.setTextSize(15f);
-        canvas.drawText(statusMsg, 72f, 322f, paint);
+        canvas.drawText(hint, 42f, 236f, paint);
+
         paint.setColor(Color.rgb(185, 65, 45));
-        canvas.drawRoundRect(72f, 348f, 230f, 392f, 8f, 8f, paint);
-        paint.setColor(Color.WHITE); paint.setTextSize(17f);
-        canvas.drawText("ACAK PETI", 102f, 376f, paint);
+        canvas.drawRoundRect(42f, 265f, 265f, 308f, 8f, 8f, paint);
+        paint.setColor(Color.WHITE); paint.setTextSize(16f);
+        canvas.drawText("ACAK PETI", 105f, 293f, paint);
+
+        paint.setColor(Color.rgb(45, 115, 175));
+        canvas.drawRoundRect(42f, 322f, 265f, 365f, 8f, 8f, paint);
+        paint.setColor(Color.WHITE);
+        canvas.drawText("GANTI LATAR (" + (bgIndex + 1) + "/5)", 66f, 350f, paint);
         canvas.restore();
     }
 
@@ -196,27 +184,34 @@ public class GameView extends View {
         float scale = Math.min(getWidth() / VIRTUAL_W, getHeight() / VIRTUAL_H);
         float vx = (event.getX() - (getWidth() - VIRTUAL_W * scale) / 2f) / scale;
         float vy = (event.getY() - (getHeight() - VIRTUAL_H * scale) / 2f) / scale;
-        if (vx >= 72f && vx <= 230f && vy >= 348f && vy <= 392f) { fillBoard(); statusMsg = "Peti diacak!"; invalidate(); return true; }
+
+        if (vx >= 42f && vx <= 265f && vy >= 265f && vy <= 308f) { fillBoard(); hint = "Peti diacak!"; invalidate(); return true; }
+        if (vx >= 42f && vx <= 265f && vy >= 322f && vy <= 365f) {
+            bgIndex = (bgIndex + 1) % STAGE_BGS.length;
+            bgFrame = loadRes(STAGE_BGS[bgIndex], false);
+            invalidate(); return true;
+        }
+
         int c = (int) ((vx - BOARD_LEFT) / CELL), r = (int) ((vy - BOARD_TOP) / CELL);
-        if (r >= 0 && r < ROWS && c >= 0 && c < COLS && !trainDeparting) {
+        if (r >= 0 && r < ROWS && c >= 0 && c < COLS && !departing) {
             int picked = board[r][c];
-            List<int[]> grp = findConnectedGroup(r, c);
+            List<int[]> grp = getGroup(r, c);
             if (grp.size() >= 3) {
                 for (int[] cell : grp) board[cell[0]][cell[1]] = -1;
-                applyGravity();
+                dropCrates();
                 score += grp.size() * 15;
                 boolean hit = false;
                 for (int i = 0; i < 3; i++) {
-                    if (carTargetColor[i] == picked && carLoaded[i] < carRequired[i]) {
-                        carLoaded[i] = Math.min(carRequired[i], carLoaded[i] + grp.size());
+                    if (carColor[i] == picked && carGot[i] < carNeed[i]) {
+                        carGot[i] = Math.min(carNeed[i], carGot[i] + grp.size());
                         hit = true; break;
                     }
                 }
-                statusMsg = hit ? ("+" + grp.size() + " peti dimuat!") : ("+" + (grp.size() * 15) + " poin");
-                if (carLoaded[0] >= carRequired[0] && carLoaded[1] >= carRequired[1] && carLoaded[2] >= carRequired[2]) {
-                    score += 200; statusMsg = "Kereta berangkat (+200)!"; trainDeparting = true;
+                hint = hit ? ("+" + grp.size() + " peti dimuat!") : ("+" + (grp.size() * 15) + " poin");
+                if (carGot[0] >= carNeed[0] && carGot[1] >= carNeed[1] && carGot[2] >= carNeed[2]) {
+                    score += 200; hint = "Kereta penuh (+200)!"; departing = true;
                 }
-            } else { statusMsg = "Minimal 3 peti sewarna!"; }
+            } else { hint = "Minimal 3 peti sewarna!"; }
             invalidate();
         }
         return true;
